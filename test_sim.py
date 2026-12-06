@@ -202,3 +202,17 @@ def test_output_cap_reduces_attacker_share():
 def test_defenses_cost_legit_users_little_when_there_is_no_attack():
     r = run_simulation(Config(defenses=DEFENSE_NAMES, seed=14, **FAST))
     assert r["legit_success"] > 0.97
+
+
+def test_truncation_metric():
+    base = Config(seed=15, **FAST)
+    off = run_simulation(base)
+    assert off["legit_truncated_rate"] == 0.0 and off["legit_token_loss_share"] == 0.0
+    on = run_simulation(base.with_(defenses=("output_cap",)))
+    # P(min(LogNormal, 4096) > 1500) is about 2 % for the default distribution
+    assert 0.01 < on["legit_truncated_rate"] < 0.04
+    assert 0.0 < on["legit_token_loss_share"] < on["legit_truncated_rate"] + 0.05
+    assert on["unresolved_legit"] == 0          # the extra counter must not disturb accounting
+    tighter = run_simulation(base.with_(defenses=("output_cap",), output_cap=800.0))
+    assert tighter["legit_truncated_rate"] > on["legit_truncated_rate"]
+    

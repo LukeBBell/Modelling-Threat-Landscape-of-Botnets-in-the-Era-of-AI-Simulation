@@ -34,7 +34,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from sim import Config, run_simulation  # noqa: E402
+from sim import Config, _capped_lognormal_mean, run_simulation  # noqa: E402
 
 # ----------------------------------------------------------------------------- setup
 DEFENSE_PRESETS = {
@@ -53,7 +53,7 @@ SCENARIO_LABELS = {
     "stolen_key": "proxies +\nstolen key",
 }
 METRICS = ["legit_success", "tenant_success", "other_success", "legit_reject_rate",
-           "legit_qdrop_rate", "legit_timeout_rate", "p50_latency", "p95_latency",
+           "legit_qdrop_rate", "legit_timeout_rate", "legit_truncated_rate", "legit_token_loss_share", "p50_latency", "p95_latency",
            "attacker_token_share", "utilization", "attacker_admit_rate",
            "attack_req_rate", "attack_load_x", "unresolved_legit"]
 T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179,
@@ -231,6 +231,9 @@ def exp_collateral(ctx):
             vmin=0, vmax=1, cmap="RdYlGn_r", xlabel="legitimate users sharing one IP address (NAT)")
     save_fig(fig, ctx, "collateral")
     print(pd.DataFrame(mat, index=defs, columns=[f"{u}/IP" for u in upi]).round(2).to_string())
+    tr = s[s.users_per_ip == 1][["defense", "legit_truncated_rate_mean", "legit_token_loss_share_mean"]]
+    print("\nOutput-cap collateral (no attack): share of legit requests truncated / share of legit tokens removed")
+    print(tr.round(4).to_string(index=False))
 
 
 def exp_identity(ctx):
@@ -270,14 +273,24 @@ def exp_botcount(ctx):
                   attack_ratio=ratio, cost_multiplier=10.0))
             for d in defs for n in bots]
     df, s = run_grid("botcount", ctx, grid, ["defense", "n_bots"])
-    legit_rate = ctx["base_cfg"].n_users * ctx["base_cfg"].user_rate
-    threshold = ratio * legit_rate / ctx["base_cfg"].ip_rate        # bots at which per-bot rate == IP limit
+    cfg0 = ctx["base_cfg"]
+    mean_cost = _capped_lognormal_mean(cfg0.legit_mean_cost, cfg0.legit_cost_sigma, cfg0.legit_max_cost)
+    legit_rate = cfg0.n_users * cfg0.user_rate
+    capacity = legit_rate * mean_cost / cfg0.utilization
+    m_cost = 10.0
+    # (a) bots needed so that the traffic a per-IP limit still lets through saturates the spare capacity
+    n_sat = (1 - cfg0.utilization) * capacity / (cfg0.ip_rate * m_cost * mean_cost)
+    # (b) bots at which each bot's own rate falls below the limit, so the limiter never binds
+    n_bind = ratio * legit_rate / cfg0.ip_rate
+    print(f"  analytic: per-IP limit stops protecting at ~{n_sat:.1f} bots; stops binding at ~{n_bind:.0f} bots")
     fig, ax = plt.subplots(1, 1, figsize=(7.5, 4.4))
     for d in defs:
         g = s[s.defense == d].sort_values("n_bots")
         ax.errorbar(g.n_bots, g.legit_success_mean, yerr=g.legit_success_ci95, marker="o", capsize=3, label=d)
-    ax.axvline(threshold, color="gray", ls="--", lw=1)
-    ax.text(threshold * 1.05, 0.55, f"per-bot rate = IP limit\n(~{threshold:.0f} bots)", fontsize=8, color="gray")
+    ax.axvline(n_sat, color="gray", ls=":", lw=1)
+    ax.text(n_sat * 1.05, 0.30, f"per-IP limit stops protecting\n(~{n_sat:.0f} bots, analytic)", fontsize=8, color="gray")
+    ax.axvline(n_bind, color="gray", ls="--", lw=1)
+    ax.text(n_bind * 1.05, 0.62, f"limit stops binding\n(~{n_bind:.0f} bots)", fontsize=8, color="gray")
     ax.set_xscale("log")
     ax.set(xlabel="number of bots (same total attack volume, spread thinner as bots increase)",
            ylabel="legit success rate", title="Per-IP limits only work against a few loud bots", ylim=(0, 1.05))
@@ -428,3 +441,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    

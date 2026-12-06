@@ -273,6 +273,7 @@ def _capped_lognormal_mean(mean: float, sigma: float, cap: float) -> float:
 # The simulation
 # --------------------------------------------------------------------------- #
 _LABELS = ("arrived", "ok", "timeout", "rej_ip", "rej_acct", "rej_budget", "qdrop")
+_EXTRA = ("truncated",)      # informational counters, not part of the accounting identity
 
 
 def run_simulation(cfg: Config, record_series: bool = False) -> Dict[str, float]:
@@ -332,7 +333,8 @@ def run_simulation(cfg: Config, record_series: bool = False) -> Dict[str, float]
 
     # ---- bookkeeping -----------------------------------------------------
     w0, w1 = cfg.attack_start, cfg.duration
-    counts = {f"{lab}_{s}": 0 for lab in _LABELS for s in ("L", "T", "A")}
+    counts = {f"{lab}_{s}": 0 for lab in _LABELS + _EXTRA for s in ("L", "T", "A")}
+    tok_total = tok_lost = 0.0          # legit tokens requested / removed by the output cap
     served_tok = {"A": 0.0, "L": 0.0}
     lat_all = []
 
@@ -439,8 +441,15 @@ def run_simulation(cfg: Config, record_series: bool = False) -> Dict[str, float]
             s_att_arr = int(att.sum())
             tally("arrived", att, ten, arr)
 
+            in_win = (~att) & (arr >= w0) & (arr < w1)
+            tok_total += float(cost[in_win].sum())
             if cap_on:
-                cost = np.minimum(cost, cfg.output_cap)
+                over = cost > cfg.output_cap
+                if over.any():
+                    tally("truncated", att[over], ten[over], arr[over])
+                capped = np.minimum(cost, cfg.output_cap)
+                tok_lost += float((cost - capped)[in_win].sum())
+                cost = capped
 
             # admission control, applied in order ------------------------
             alive = np.ones(arr.size, dtype=bool)
@@ -502,6 +511,8 @@ def run_simulation(cfg: Config, record_series: bool = False) -> Dict[str, float]
         "legit_reject_rate": rate(counts["rej_ip_L"] + counts["rej_acct_L"] + counts["rej_budget_L"], n_leg),
         "legit_qdrop_rate": rate(counts["qdrop_L"], n_leg),
         "legit_timeout_rate": rate(counts["timeout_L"], n_leg),
+        "legit_truncated_rate": rate(counts["truncated_L"], n_leg),
+        "legit_token_loss_share": rate(tok_lost, tok_total),
         "p50_latency": float(np.percentile(lat, 50)) if lat.size else float("nan"),
         "p95_latency": float(np.percentile(lat, 95)) if lat.size else float("nan"),
         "attacker_token_share": rate(served_tok["A"], served_total),
@@ -545,3 +556,4 @@ if __name__ == "__main__":
         print(f"{name:12s} {r['legit_success']:9.3f} {r['tenant_success']:10.3f} "
               f"{r['p95_latency']:8.2f} {r['attacker_token_share']:10.3f} {r['utilization']:6.2f}"
               f"   ({time.time() - t0:.1f}s)")
+        
