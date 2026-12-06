@@ -1,0 +1,285 @@
+================================================================================
+
+sim.py USER GUIDE (Windows 11 & VS Code)
+
+================================================================================
+
+
+
+1. SETUP & RUNNING IN VS CODE (WINDOWS 11)
+
+--------------------------------------------------------------------------------
+
+Prerequisites:
+
+  - Python 3.8+ installed from python.org or the Microsoft Store (ensure
+
+    "Add python.exe to PATH" was checked during installation).
+
+  - Visual Studio Code with the official Microsoft "Python" extension installed.
+
+
+
+Step 1: Open Project & Terminal in VS Code
+
+  1. Open VS Code -> File -> Open Folder... -> select the folder containing `sim.py`.
+
+  2. Open the integrated terminal: press `Ctrl + ~` (or Terminal -> New Terminal).
+
+     (Tip: If PowerShell blocks script activation later, switch the terminal
+
+     profile to "Command Prompt" via the `+` dropdown in the terminal panel.)
+
+  3. ensure to install all dependencies in requirements.txt (pip install -r requirements.txt)
+
+
+
+Step 2: Create a Virtual Environment & Install NumPy
+
+  In the VS Code terminal, run:
+
+     python -m venv .venv
+
+     .venv\Scripts\activate
+
+     pip install numpy
+
+
+
+  Select the interpreter in VS Code:
+
+  - Press `Ctrl + Shift + P` -> type `Python: Select Interpreter` -> choose
+
+    the `.venv` interpreter (`.\.venv\Scripts\python.exe`).
+
+
+
+Step 3: Run the Simulator
+
+  A) Run Built-in Defense Comparison Demo:
+
+     - With `sim.py` open in the editor, click the Play icon (top-right), OR
+
+     - In the terminal, run:
+
+       python sim.py
+
+
+
+  B) Run Custom Experiments (via a new file, e.g., `experiment.py`, in the same folder):
+
+     from sim import Config, run_simulation
+
+
+
+     cfg = Config(
+
+         scenario="proxy_many_accounts",
+
+         attack_ratio=1.0,
+
+         defenses=("fair_queue", "output_cap")
+
+     )
+
+     results = run_simulation(cfg, record_series=False)
+
+     print(results)
+
+
+
+     # Create modified configs cleanly using .with_():
+
+     cfg_strict = cfg.with_(output_cap=800.0, seed=42)
+
+
+
+  Note: `sim.py` has no CLI flags (`argparse` is not used); custom experiments are
+
+  configured via the `Config` dataclass in Python.
+
+
+
+--------------------------------------------------------------------------------
+
+2. CONFIGURATION OPTIONS (`Config`)
+
+--------------------------------------------------------------------------------
+
+All parameters are passed to `Config(...)`. Defaults are shown in brackets.
+
+
+
+TIME & SIMULATION
+
+  duration [300.0]          Total seconds during which new requests arrive.
+
+  attack_start [60.0]       Second when attack begins and metric collection starts.
+
+                            Metrics are measured only over [attack_start, duration).
+
+  dt [1.0]                  Simulation time-step (tick) length in seconds (> 0).
+
+  request_timeout [30.0]    Seconds a client waits before abandoning a request.
+
+  seed [0]                  RNG seed for reproducible Poisson/lognormal draws.
+
+
+
+LEGITIMATE POPULATION & SERVICE CAPACITY
+
+  n_users [500]             Total legitimate users.
+
+  user_rate [0.05]          Mean Poisson arrival rate (requests/sec) per user.
+
+  legit_mean_cost [400.0]   Uncapped mean tokens (input+output) per normal request.
+
+  legit_cost_sigma [0.8]    Log-normal standard deviation (shape) of request cost.
+
+  legit_max_cost [4096.0]   Hard token ceiling applied to normal request generation.
+
+  users_per_ip [5.0]        Legitimate users sharing one IP (>1 models NAT/shared IP).
+
+  tenant_users [10]         Subset of `n_users` sharing one organization account
+
+                            (0 <= tenant_users < n_users).
+
+  utilization [0.5]         Target baseline load ratio (> 0). Sets service capacity:
+
+                            K = (n_users * user_rate * mean_cost) / utilization.
+
+  queue_limit [500]         Max requests allowed in the waiting queue before drops.
+
+
+
+ATTACKER BEHAVIOR
+
+  scenario ["fixed_botnet"] Identity model for attack traffic. Valid choices:
+
+                            - "fixed_botnet": `n_bots` fixed IPs, 1:1 with accounts.
+
+                            - "proxy_few_accounts": `proxy_pool` IPs, `attacker_accounts_few` accts.
+
+                            - "proxy_many_accounts": `proxy_pool` IPs, `attacker_accounts_many` accts.
+
+                            - "stolen_key": `proxy_pool` IPs, all traffic uses the victim
+
+                              organization's account (`tenant_acct`).
+
+  attack_ratio [0.0]        Attacker request rate as a multiple of total legitimate
+
+                            request rate (0.0 = baseline with no attack).
+
+  cost_multiplier [10.0]    Multiplier applied to attacker request token costs
+
+                            (models "sponge" / overthinking amplification).
+
+  n_bots [1000]             Number of bot IPs/accounts in "fixed_botnet".
+
+  proxy_pool [100000]       Size of rotating IP pool in proxy/stolen_key scenarios.
+
+  attacker_accounts_few [20]    Account count in "proxy_few_accounts".
+
+  attacker_accounts_many [2000] Account count in "proxy_many_accounts".
+
+
+
+DEFENSES & RATE-LIMIT TUNING
+
+  defenses [()]             Tuple of active defense names (order-independent;
+
+                            admission filters always execute in fixed order:
+
+                            ip_limit -> acct_limit -> acct_budget). Valid values:
+
+                            - "ip_limit": Per-IP request token bucket.
+
+                            - "acct_limit": Per-account request token bucket.
+
+                            - "acct_budget": Per-account token-cost bucket.
+
+                            - "fair_queue": Weighted max-min fair token scheduler
+
+                              across accounts (FIFO within each account) + fair
+
+                              queue-overflow eviction.
+
+                            - "output_cap": Clamps every arriving request's token
+
+                              cost to `output_cap` before admission checks.
+
+  ip_rate [0.5]             Refill rate (requests/sec) per IP for "ip_limit".
+
+  ip_burst [5.0]            Max bucket capacity (requests) per IP for "ip_limit".
+
+  acct_rate [0.2]           Refill rate (requests/sec) per account for "acct_limit".
+
+  acct_burst [5.0]          Max bucket capacity (requests) per account for "acct_limit".
+
+  acct_token_rate [100.0]   Refill rate (tokens/sec) per account for "acct_budget".
+
+  acct_token_burst [12000.0] Max bucket capacity (tokens) per account for "acct_budget".
+
+                            Note: requests costing > burst can never be admitted.
+
+  tenant_limit_mult [10.0]  Multiplier scaling all per-account limits (`acct_rate`,
+
+                            `acct_burst`, `acct_token_rate`, `acct_token_burst`) and
+
+                            `fair_queue` weight for the shared organization account.
+
+  output_cap [1500.0]       Max tokens per request when "output_cap" is enabled.
+
+
+
+--------------------------------------------------------------------------------
+
+3. `run_simulation(cfg, record_series=False)` OUTPUTS
+
+--------------------------------------------------------------------------------
+
+Returns a dictionary of summary metrics measured on [attack_start, duration):
+
+
+
+  legit_success             Fraction of all legitimate requests completed on time.
+
+  tenant_success            Fraction of victim org tenant requests completed on time.
+
+  other_success             Fraction of non-tenant legitimate requests completed on time.
+
+  legit_reject_rate         Fraction of legitimate requests rejected by buckets.
+
+  legit_qdrop_rate          Fraction of legitimate requests dropped by queue overflow.
+
+  legit_timeout_rate        Fraction of legitimate requests exceeding `request_timeout`.
+
+  p50_latency / p95_latency Median / 95th-percentile latency (s) of successful legit reqs.
+
+  attacker_token_share      Fraction of total served tokens consumed by attacker.
+
+  utilization               Actual fraction of capacity K utilized during window.
+
+  attacker_admit_rate       Fraction of attacker arrivals passing admission buckets.
+
+  attack_req_rate           Attacker arrival rate (requests/sec).
+
+  attack_load_x             Attacker offered token load divided by capacity K.
+
+  capacity_tokens_per_s     Calibrated service token rate K (tokens/sec).
+
+  n_legit_requests          Total legitimate arrivals in window.
+
+  n_tenant_requests         Total victim org tenant arrivals in window.
+
+  n_attack_requests         Total attacker arrivals in window.
+
+  unresolved_legit          Sanity check (should always be 0.0).
+
+  series                    (Only if `record_series=True`) Dict of NumPy arrays per tick:
+
+                            t, queue_len, legit_arrivals, legit_ok, att_arrivals,
+
+                            att_tokens, legit_tokens.
+
+================================================================================

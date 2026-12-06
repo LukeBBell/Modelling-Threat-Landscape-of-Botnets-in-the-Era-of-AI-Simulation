@@ -1,0 +1,16 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated experiment output (final figures: copy them to figures/)
+results/
+
+# Editor / OS noise
+.vscode/
+.DS_Store
+Thumbs.db
